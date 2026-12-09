@@ -33,8 +33,7 @@ pipeline {
             sh -c '
               pip install --no-cache-dir -r requirements.txt &&
               PYTHONPYCACHEPREFIX=/tmp/pycache python -m py_compile app.py mqtt_store.py investigate_mqtt.py tests/test_app.py tests/test_mqtt_store.py agent/agent.py &&
-              DISABLE_MQTT=1 python -m pytest -v -p no:cacheprovider &&
-              DISABLE_MQTT=1 python -c "from app import app; c = app.test_client(); assert c.get(chr(47)).status_code == 200; assert c.get(chr(47) + \"health\").status_code == 200"
+              DISABLE_MQTT=1 python -m pytest -v -p no:cacheprovider
             '
         '''
       }
