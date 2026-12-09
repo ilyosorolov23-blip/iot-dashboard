@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arduino IoT Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #09111f;
+      --card: rgba(20, 34, 56, 0.92);
+      --accent: #3dd6d0;
+      --muted: #96a8c3;
+      --ok: #176b55;
+      --warn: #8a5a19;
+      --err: #753039;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: linear-gradient(135deg, #09111f, #10294b);
+      color: #edf6ff;
+    }
+    main { max-width: 1140px; margin: auto; padding: 32px 20px 48px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: clamp(24px, 4.5vw, 40px); }
+    .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+    .status {
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-weight: 700;
+      font-size: 14px;
+      background: var(--err);
+      transition: background 0.2s ease;
+    }
+    .status.connected { background: var(--ok); }
+    .status.reconnecting { background: var(--warn); }
+    .banner {
+      display: none;
+      margin-bottom: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: rgba(117, 48, 57, 0.5);
+      border: 1px solid rgba(255, 130, 140, 0.35);
+      color: #ffd7dc;
+      font-size: 14px;
+    }
+    .banner.visible { display: block; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid rgba(61, 214, 208, 0.18);
+      border-radius: 18px;
+      padding: 20px;
+      min-height: 185px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
+    }
+    .card-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .card h2 {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .topic-tag { font-size: 11px; color: #7187a6; font-family: ui-monospace, monospace; }
+    .value-row { margin: 14px 0 10px; }
+    .value { font-size: 36px; font-weight: 800; color: var(--accent); overflow-wrap: anywhere; }
+    .unit { margin-left: 5px; font-size: 16px; color: #bcd0e8; }
+    .sparkline { width: 100%; height: 34px; display: block; margin: 4px 0 8px; }
+    .time { color: var(--muted); font-size: 12px; }
+    footer {
+      margin-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Arduino IoT Monitor</h1>
+      <p class="subtitle">Real-time MQTT telemetry for Arduino UNO R4 WiFi sensors</p>
+    </div>
+    <div id="status" class="status">Connecting…</div>
+  </header>
+
+  <div id="error-banner" class="banner"></div>
+  <section id="grid" class="grid"></section>
+
+  <footer>
+    <span>MQTT broker: <strong>{{ broker }}</strong>:{{ port }} · Live updates every 1.5s</span>
+    <span id="stats">Messages: 0 · Invalid: 0</span>
+  </footer>
+</main>
+
+<script>
+const SENSOR_META = {
+  'arduino/thermo': 'Temperature',
+  'arduino/distance': 'Distance',
+  'arduino/knob': 'Knob',
+  'arduino/movement': 'Movement',
+  'arduino/buttons': 'Buttons',
+};
+const TOPICS = Object.keys(SENSOR_META);
+
+function buildSparkline(entries) {
+  const nums = (entries || [])
+    .map(item => Number(item.value))
+    .filter(val => Number.isFinite(val));
+  if (nums.length < 2) return null;
+
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const width = 200;
+  const height = 32;
+
+  const points = nums.map((val, idx) => {
+    const x = (idx / (nums.length - 1)) * width;
+    const y = height - 4 - ((val - min) / span) * (height - 8);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('class', 'sparkline');
+
+  const polyline = document.createElementNS(svgNS, 'polyline');
+  polyline.setAttribute('fill', 'none');
+  polyline.setAttribute('stroke', '#3dd6d0');
+  polyline.setAttribute('stroke-width', '2');
+  polyline.setAttribute('stroke-linecap', 'round');
+  polyline.setAttribute('stroke-linejoin', 'round');
+  polyline.setAttribute('points', points);
+  svg.appendChild(polyline);
+  return svg;
+}
+
+function renderCards(data) {
+  const grid = document.getElementById('grid');
+  grid.replaceChildren();
+
+  for (const topic of TOPICS) {
+    const sensor = data.sensors ? data.sensors[topic] : null;
+    const history = data.history ? data.history[topic] : [];
+
+    const card = document.createElement('article');
+    card.className = 'card';
+
+    const header = document.createElement('div');
+    header.className = 'card-header';
+    const title = document.createElement('h2');
+    title.textContent = SENSOR_META[topic];
+    const tag = document.createElement('span');
+    tag.className = 'topic-tag';
+    tag.textContent = topic;
+    header.append(title, tag);
+
+    const valueRow = document.createElement('div');
+    valueRow.className = 'value-row';
+    const valueEl = document.createElement('span');
+    valueEl.className = 'value';
+    valueEl.textContent = sensor ? String(sensor.value) : '—';
+    valueRow.appendChild(valueEl);
+
+    if (sensor && sensor.unit) {
+      const unitEl = document.createElement('span');
+      unitEl.className = 'unit';
+      unitEl.textContent = sensor.unit;
+      valueRow.appendChild(unitEl);
+    }
+
+    const timeEl = document.createElement('div');
+    timeEl.className = 'time';
+    timeEl.textContent = sensor
+      ? `Updated ${new Date(sensor.received_at * 1000).toLocaleTimeString()}`
+      : 'Waiting for sensor data';
+
+    card.append(header, valueRow);
+    const sparkline = buildSparkline(history);
+    if (sparkline) card.appendChild(sparkline);
+    card.appendChild(timeEl);
+    grid.appendChild(card);
+  }
+}
+
+async function refresh() {
+  const statusEl = document.getElementById('status');
+  const bannerEl = document.getElementById('error-banner');
+  const statsEl = document.getElementById('stats');
+
+  try {
+    const response = await fetch('/api/sensors', { cache: 'no-store' });
+    if (!response.ok) throw new Error('API unavailable');
+    const data = await response.json();
+    const st = data.status || {};
+
+    if (st.connected) {
+      statusEl.textContent = 'MQTT Connected';
+      statusEl.className = 'status connected';
+    } else if (st.state === 'reconnecting') {
+      statusEl.textContent = 'Reconnecting…';
+      statusEl.className = 'status reconnecting';
+    } else {
+      statusEl.textContent = st.state || 'Disconnected';
+      statusEl.className = 'status';
+    }
+
+    if (st.last_error) {
+      bannerEl.textContent = `Notice: ${st.last_error}`;
+      bannerEl.className = 'banner visible';
+    } else {
+      bannerEl.textContent = '';
+      bannerEl.className = 'banner';
+    }
+
+    statsEl.textContent = `Messages: ${st.messages_received || 0} · Invalid: ${st.invalid_messages || 0}`;
+    renderCards(data);
+  } catch (error) {
+    statusEl.textContent = 'Dashboard API unavailable';
+    statusEl.className = 'status';
+  }
+}
+
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>
