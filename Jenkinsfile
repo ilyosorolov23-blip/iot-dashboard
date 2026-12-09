@@ -54,7 +54,7 @@ pipeline {
             --restart unless-stopped \
             -e MQTT_BROKER=${MQTT_BROKER:-192.168.232.253} \
             -e MQTT_PORT=${MQTT_PORT:-1883} \
-            -p 127.0.0.1:5000:5000 \
+            -p 127.0.0.1:5050:5000 \
             $IMAGE_NAME:$BUILD_NUMBER
         '''
       }
@@ -70,11 +70,11 @@ pipeline {
             --retry-all-errors \
             --connect-timeout 5 \
             --max-time 10 \
-            http://127.0.0.1:5000/health
+            http://127.0.0.1:5050/health
           curl --fail \
             --connect-timeout 5 \
             --max-time 10 \
-            http://127.0.0.1:5000/api/sensors
+            http://127.0.0.1:5050/api/sensors
         '''
       }
     }
