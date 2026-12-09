@@ -10,7 +10,8 @@ pipeline {
     pollSCM('H/2 * * * *')
   }
 
-  environment {
+    environment {
+    PATH = "/usr/local/bin:/opt/homebrew/bin:/Applications/Docker.app/Contents/Resources/bin:${env.PATH}"
     IMAGE_NAME = 'iot-dashboard'
     CONTAINER_NAME = 'iot-dashboard'
   }
